@@ -3,6 +3,7 @@ import {
 	entersState,
 	getVoiceConnection,
 	joinVoiceChannel,
+	VoiceConnectionDisconnectReason,
 	VoiceConnectionStatus,
 } from "@discordjs/voice";
 import {
@@ -62,13 +63,22 @@ function connect(guild, channelId) {
 	});
 
 	if (!existing) {
-		connection.on(VoiceConnectionStatus.Disconnected, async () => {
-			try {
-				await Promise.race([
-					entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
-					entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
-				]);
-			} catch {
+		connection.on(VoiceConnectionStatus.Disconnected, async (_, newState) => {
+			if (
+				newState.reason === VoiceConnectionDisconnectReason.WebSocketClose &&
+				newState.closeCode === 4014
+			) {
+				try {
+					await entersState(connection, VoiceConnectionStatus.Connecting, 5_000);
+				} catch {
+					connection.rejoin();
+				}
+			} else if (connection.rejoinAttempts < 5) {
+				await new Promise((r) =>
+					setTimeout(r, (connection.rejoinAttempts + 1) * 5_000),
+				);
+				connection.rejoin();
+			} else {
 				connection.destroy();
 			}
 		});
